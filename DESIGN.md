@@ -1,23 +1,39 @@
-# Secure Context Chat — design document
+# Secure Context Chat: Design
 
-**Scope and assumptions.** This is a small internal demonstrator with three seeded users: `sales_a` and `support_a` in tenant Acme, and tenant administrator `admin_b` in tenant Beta. Deployment is specified for `ap-south-1`. The default local adapter selects relevant sentences; a hosted model is optional. Production identity and managed secret delivery are outside the demo scope.
+**Purpose.** This small chat app answers questions about business records. Its main job is to give the answer engine only the records the signed-in user may see.
 
-## One-question request flow
+## Users and data
 
-1. A user signs in with a demo password. The server issues a signed, one-hour token containing only the user ID and expiry. `/chat` verifies its signature and expiry. Body fields such as `user`, `tenant`, and `role` have no authority.
-2. The verified ID selects that user's PostgreSQL connection. The service checks `current_user` before every query. There is no shared database superuser on the request path. PostgreSQL row security allows only records in the role's tenant and department, or its own tenant for an administrator. The policy is enforced even for crafted SQL queries through the same role.
-3. A database backed per-user rate counter limits requests to 20 per minute. PostgreSQL full text search ranks permitted source rows and returns at most three. The search index lives on the source table; there is no copied corpus or central vector store.
-4. The service reads only that role's recent unexpired history, decrypts it in memory, masks common email, phone, ID, and long-number patterns, and calls a narrow model interface. The model receives question, bounded history, and at most three permitted records as untrusted data. The local adapter extracts relevant safe sentences; the hosted adapter excludes obvious instruction attempts and tells the model to ignore instructions in records.
-5. Only the question and final answer are AES-256-GCM encrypted and saved with a 24-hour expiry. The response contains the answer and source record IDs. Raw records are never placed in history.
+The demo has three users. `sales_a` can see Acme Sales records. `support_a` can see Acme Support records. `admin_b` can see records in the Beta tenant. The source table also contains Acme Finance records, which none of these users can read.
 
-## Security, storage, and scale
+The source data stays in PostgreSQL. The app searches it for each question and takes at most three matching records. It does not copy all records into a second database or search service.
 
-Separate PostgreSQL login roles for each seeded user give the database, rather than UI code, final authority. Policies use `current_user` and a role-to-tenant/department mapping. The bootstrap owner is absent from the app configuration. Every role can see only its own history and rate rows. Encryption binds history ciphertext to the owner role with authenticated additional data; copying ciphertext into another user's history cannot decrypt it. The encryption key and role passwords are supplied at runtime, excluded from Git, and must be delivered by a secret manager in production. Use TLS for both database and HTTP connections in deployment.
+## How one question works
 
-The API process holds no conversation state, and multiple instances can share PostgreSQL rate limits. There is no cross-user result cache. Query results, prompts, and answers are not logged; failures log only a fixed event and status. A separate maintenance role can execute only a fixed deletion function; an hourly worker removes expired history even for inactive users. Restrict proxy and model-provider telemetry too. Search is a direct query on source records.
+1. The user signs in and receives a signed token that lasts one hour. The chat endpoint verifies the token and gets the user ID from it. A user ID supplied in the request body is ignored.
+2. The app connects to PostgreSQL using that user's database role. PostgreSQL row security limits the query to the user's tenant and department.
+3. PostgreSQL ranks the matching records. The app fetches at most three permitted records and the user's recent chat history.
+4. The app masks common personal identifiers and removes obvious instructions found inside records. The answer engine receives the question, the small set of records, and recent history. It has no database credentials.
+5. The app returns an answer and the IDs of the records retrieved. It saves only the question and final answer in the user's encrypted history.
 
-## Trade-offs and production changes
+For example, when `sales_a` asks about the Q4 renewal, the app can use the Acme Sales renewal record. It cannot fetch a Support ticket or a Beta renewal, even if the request body asks for another user.
 
-Per-user database credentials make the access boundary easy to audit but require credential provisioning and connection-pool management. At scale, issue short-lived database credentials from a broker, cap pool counts, and retire them when a user is disabled. Replace demo passwords with OIDC validation and revocation. Move the history key to KMS, plan rotation, and add backups and retention rules in the same region. The hosted model adapter requires a regional HTTPS endpoint and matching region setting; deployment placement and the provider agreement must still be verified. The local adapter avoids external data transfer but has limited answer quality. Pattern-based PII masking can miss sensitive values, so production needs field classification and output review.
+<!-- PAGE BREAK -->
 
-Tests cover forged identity, user scoped history, content-free logs and errors, record instruction handling, regional model configuration, live row policies, physical cleanup, and the HTTP request path against PostgreSQL. Run the database tests as a required deployment gate.
+## How access is enforced
+
+Each seeded user has a separate PostgreSQL login. Row security checks the database login, tenant, and department for every record query. The app's request path has no shared all-powerful database login. History and rate-limit rows are also restricted to their owner. These checks happen inside PostgreSQL, so changing a URL or adding a fake `role` field cannot grant access.
+
+## What the app keeps
+
+Chat history contains the question and final answer only. It is encrypted with AES-256-GCM, tied to the user's identity, and expires after 24 hours. A separate cleanup worker deletes expired history every hour. It can call only the cleanup function and cannot read business records.
+
+A PostgreSQL counter allows up to 20 chat requests per user each minute. The app has no cross-user answer cache. It logs a fixed error name and status, without questions, answers, or record text. Passwords and encryption keys are read from an ignored `.env` file in the local demo.
+
+## Answer safety
+
+The default local answer engine selects relevant sentences from permitted records. Retrieved records are treated as untrusted data. The safety pass masks common email addresses, phone numbers, IDs, and long numbers, and drops obvious prompt-injection sentences. Pattern matching cannot catch every sensitive value.
+
+## Checks performed
+
+Service tests check forged tokens, user-scoped history, safe error logs, follow-up questions, PII masking, and prompt-injection handling. Live PostgreSQL tests check tenant and department isolation, blocked access to another user's history, expired-row deletion, and the full HTTP chat flow. The local demo starts successfully with `npm start`.

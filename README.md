@@ -2,7 +2,7 @@
 
 A small internal chat service focused on scoped retrieval. The default local answer engine selects relevant safe sentences from permitted records. An OpenAI-compatible adapter is available behind the same `answer(question, records, history)` interface. The model never receives database credentials.
 
-The design is available in [Markdown](DESIGN.md) and as a [one-page PDF](output/pdf/secure-context-chat-design.pdf).
+The design is available in [Markdown](DESIGN.md) and as a [two-page PDF](output/pdf/secure-context-chat-design.pdf).
 
 ## Step-by-step setup
 
