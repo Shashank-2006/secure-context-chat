@@ -65,9 +65,19 @@ CREATE POLICY history_access ON history USING (owner_role = current_user)
 CREATE POLICY rate_access ON rate_windows USING (owner_role = current_user)
   WITH CHECK (owner_role = current_user);
 
+CREATE FUNCTION public.cleanup_expired() RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  DELETE FROM public.history WHERE expires_at <= now();
+  DELETE FROM public.rate_windows WHERE minute_start < now() - interval '2 minutes';
+$$;
+REVOKE ALL ON FUNCTION public.cleanup_expired() FROM PUBLIC;
+
 GRANT CONNECT ON DATABASE context_chat TO sales_a, support_a, admin_b;
 GRANT USAGE ON SCHEMA public TO sales_a, support_a, admin_b;
 GRANT SELECT ON access_map, records TO sales_a, support_a, admin_b;
 GRANT SELECT, INSERT, DELETE ON history TO sales_a, support_a, admin_b;
 GRANT SELECT, INSERT, UPDATE, DELETE ON rate_windows TO sales_a, support_a, admin_b;
 GRANT USAGE ON SEQUENCE history_id_seq TO sales_a, support_a, admin_b;
+GRANT CONNECT ON DATABASE context_chat TO cleanup_role;
+GRANT USAGE ON SCHEMA public TO cleanup_role;
+GRANT EXECUTE ON FUNCTION public.cleanup_expired() TO cleanup_role;
