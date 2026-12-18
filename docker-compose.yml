@@ -7,11 +7,25 @@ services:
       SALES_A_DB_PASSWORD: ${SALES_A_DB_PASSWORD:?set SALES_A_DB_PASSWORD}
       SUPPORT_A_DB_PASSWORD: ${SUPPORT_A_DB_PASSWORD:?set SUPPORT_A_DB_PASSWORD}
       ADMIN_B_DB_PASSWORD: ${ADMIN_B_DB_PASSWORD:?set ADMIN_B_DB_PASSWORD}
+      CLEANUP_DB_PASSWORD: ${CLEANUP_DB_PASSWORD:?set CLEANUP_DB_PASSWORD}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - dbdata:/var/lib/postgresql/data
       - ./db/init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
       - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d context_chat"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  cleanup:
+    image: postgres:16
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${CLEANUP_DB_PASSWORD:?set CLEANUP_DB_PASSWORD}
+    command: ["sh", "-c", "while true; do psql -h db -U cleanup_role -d context_chat -q -c 'SELECT public.cleanup_expired()' >/dev/null; sleep 3600; done"]
 volumes:
   dbdata:
